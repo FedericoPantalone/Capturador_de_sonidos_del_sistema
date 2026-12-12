@@ -2,7 +2,11 @@
 
 Aplicación web sencilla para grabar el audio que reproduce el sistema o una pestaña del navegador, escucharlo y hacer ediciones básicas antes de descargarlo. No utiliza el micrófono ni guarda vídeo.
 
-![Logo del Capturador de sonidos del sistema](logo.png)
+[▶ **Abrir la aplicación**](https://federicopantalone.github.io/Capturador_de_sonidos_del_sistema/)
+
+<p align="center">
+  <img src="logo.png" alt="Logo del Capturador de sonidos del sistema" width="33%">
+</p>
 
 ## Qué puedes hacer
 
