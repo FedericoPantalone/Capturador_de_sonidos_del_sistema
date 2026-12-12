@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capturador de sonidos del sistema</title>
+<style>
+  :root{--bg:#10131a;--card:#1a1f2b;--line:#2a3142;--txt:#e8ecf4;--mut:#8b94a8;--acc:#4f8cff;--rec:#ff4d5e;--ok:#3ecf8e}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,Segoe UI,Roboto,sans-serif;display:flex;justify-content:center;padding:24px}
+  body.drop::after{content:"Suelta aquí el archivo de audio";position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:18px;background:rgba(79,140,255,.12);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;pointer-events:none;z-index:9}
+  .app{width:100%;max-width:760px;display:flex;flex-direction:column;gap:16px}
+  h1{font-size:20px;margin:0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  button{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:14px;cursor:pointer;font-weight:600}
+  button.sm{padding:7px 12px;font-size:13px}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.rec{background:var(--rec)} button.ok{background:var(--ok);color:#06251a} button.ghost{background:#2a3142}
+  .time{font-variant-numeric:tabular-nums;font-size:28px;font-weight:700;margin-left:auto}
+  .meter{height:10px;background:#0d1017;border-radius:6px;overflow:hidden;margin-top:12px}
+  .meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),#f5c542,var(--rec));transition:width .06s}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--mut)} .dot.on{background:var(--rec);animation:p 1s infinite}
+  @keyframes p{50%{opacity:.3}}
+  canvas{width:100%;height:140px;background:#0d1017;border-radius:10px;display:block;cursor:crosshair;touch-action:none}
+  input[type=range]{flex:1;min-width:140px;accent-color:var(--acc)}
+  input[type=number]{width:84px;background:#0d1017;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px}
+  label{color:var(--mut);font-size:13px}
+  .msg{font-size:13px;color:var(--mut);line-height:1.5;margin:8px 0 0}
+  .msg.err{color:var(--rec)}
+  .sep{width:1px;height:26px;background:var(--line)}
+  progress{width:100%;height:8px}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>🎧 Capturador de sonidos del sistema</h1>
+
+  <div class="card">
+    <div class="row">
+      <button id="bRec" class="rec">● Grabar</button>
+      <button id="bStop" class="ghost" disabled>■ Detener</button>
+      <button id="bLoad" class="ghost">📂 Cargar audio</button>
+      <input type="file" id="file" accept="audio/*,video/*" style="display:none">
+      <span class="dot" id="dot"></span>
+      <span class="time" id="time">00:00</span>
+    </div>
+    <div class="meter"><i id="lvl"></i></div>
+    <p class="msg" id="hint">Al pulsar «Grabar» elige <b>Pantalla completa</b> (Windows/ChromeOS) o una <b>pestaña</b> y activa <b>«Compartir audio del sistema/pestaña»</b>. Solo se guarda el audio; no se usa el micrófono ni se guarda vídeo. También puedes cargar (o arrastrar aquí) un archivo de audio para editarlo.</p>
+  </div>
+
+  <div class="card" id="player" style="display:none">
+    <canvas id="wave"></canvas>
+    <p class="msg" style="margin-top:6px">Arrastra sobre la onda para seleccionar un fragmento · arrastra sus bordes para ajustarlo · clic para moverte a un punto.</p>
+
+    <div class="row" style="margin-top:12px">
+      <button id="bPlay">▶ Reproducir</button>
+      <button id="bPlaySel" class="ghost sm" disabled>▶ Solo selección</button>
+      <input type="range" id="seek" min="0" max="1000" value="0">
+      <span class="msg" id="pos" style="margin:0">0:00 / 0:00</span>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <label>Volumen</label>
+      <input type="range" id="vol" min="0" max="300" value="100">
+      <span id="volv" style="width:48px;text-align:right">100%</span>
+      <button id="bNorm" class="ghost sm">Normalizar</button>
+    </div>
+    <p class="msg" id="clip"></p>
+
+    <div class="row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+      <label>Inicio (s)</label><input type="number" id="sa" step="0.1" min="0" disabled>
+      <label>Fin (s)</label><input type="number" id="sb" step="0.1" min="0" disabled>
+      <span class="msg" id="selInfo" style="margin:0">Sin selección</span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="bTrim" class="sm" disabled>✂ Recortar (conservar selección)</button>
+      <button id="bDel" class="rec sm" disabled>🗑 Eliminar selección</button>
+      <button id="bClear" class="ghost sm" disabled>Quitar selección</button>
+      <span class="sep"></span>
+      <button id="bUndo" class="ghost sm" disabled>↶ Deshacer</button>
+      <button id="bRedo" class="ghost sm" disabled>↷ Rehacer</button>
+    </div>
+    <p class="msg">Atajos: Espacio = reproducir/pausa · Supr = eliminar selección · Ctrl+Z / Ctrl+Y = deshacer / rehacer.</p>
+  </div>
+
+  <div class="card" id="exp" style="display:none">
+    <div class="row">
+      <button id="bMp3" class="ok">⬇ Exportar MP3</button>
+      <button id="bWav" class="ghost">⬇ WAV (opcional)</button>
+    </div>
+    <progress id="prog" value="0" max="1" style="display:none;margin-top:12px"></progress>
+    <p class="msg" id="expMsg">Se exporta el audio completo tal como está tras las ediciones, con el volumen elegido arriba.</p>
+  </div>
+</div>
+
+<script>
+/** Busca un elemento del documento por su identificador.
+ * @param {string} id - Identificador del elemento.
+ * @returns {HTMLElement|null} Elemento encontrado o `null`.
+ */
+const $=id=>document.getElementById(id);
+const SR=48000;
+let stream=null, rec=null, chunks=[], t0=0, tick=null, aCtx=null, an=null, meterRAF=null;
+let buffer=null, peaks=null, globalPeak=1, baseName='grabacion_sistema';
+let undoSt=[], redoSt=[], selA=null, selB=null;
+let pCtx=null, src=null, gainNode=null, playing=false, playingSel=false, playEnd=0, startedAt=0, offset=0, playRAF=null;
+
+/** Convierte segundos a una duración en minutos y segundos.
+ * @param {number} s - Duración en segundos.
+ * @returns {string} Duración con formato `m:ss`.
+ */
+const fmt=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+/** Formatea una duración con precisión de décimas de segundo.
+ * @param {number} s - Duración en segundos.
+ * @returns {string} Duración con formato `m:ss.d`.
+ */
+const fmtD=s=>{s=Math.max(0,s);const m=Math.floor(s/60);return m+':'+(s-m*60).toFixed(1).padStart(4,'0')};
+/** Actualiza el mensaje de estado y, si corresponde, lo marca como error.
+ * @param {string} t - Mensaje que se mostrará.
+ * @param {boolean} err - Indica si el mensaje representa un error.
+ */
+const setHint=(t,err)=>{$('hint').textContent=t;$('hint').className='msg'+(err?' err':'')};
+/** Comprueba si la grabadora está activa.
+ * @returns {boolean} `true` si hay una grabación en curso.
+ */
+const isRecording=()=>rec&&rec.state!=='inactive';
+
+/* ---------- GRABAR ---------- */
+$('bRec').onclick=async()=>{
+  if(buffer&&!confirm('Ya hay un audio cargado. La nueva grabación lo reemplazará. ¿Continuar?'))return;
+  try{
+    stopPlayback();
+    stream=await navigator.mediaDevices.getDisplayMedia({
+      video:true,
+      audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:2},
+      systemAudio:'include',
+      selfBrowserSurface:'exclude'
+    });
+  }catch(e){setHint('No se pudo iniciar la captura: '+e.message,true);return}
+
+  const at=stream.getAudioTracks();
+  if(!at.length){
+    stream.getTracks().forEach(t=>t.stop());
+    setHint('No se recibió audio. Vuelve a intentarlo y marca «Compartir audio del sistema/pestaña» en el selector. (En Windows hay que compartir «Pantalla completa» o una pestaña; en Mac solo funciona con pestañas de Chrome.)',true);
+    return;
+  }
+  const aStream=new MediaStream(at);          // solo audio, el vídeo se descarta
+  chunks=[];
+  const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(m=>MediaRecorder.isTypeSupported(m));
+  rec=new MediaRecorder(aStream,mime?{mimeType:mime}:{});
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  rec.onstop=finish;
+  rec.start(1000);
+  at[0].addEventListener('ended',()=>stopRec());
+  stream.getVideoTracks().forEach(v=>v.addEventListener('ended',()=>stopRec()));
+
+  aCtx=new AudioContext();
+  an=aCtx.createAnalyser();an.fftSize=1024;
+  aCtx.createMediaStreamSource(aStream).connect(an);
+  const d=new Uint8Array(an.fftSize);
+  const loop=()=>{an.getByteTimeDomainData(d);let m=0;for(const v of d)m=Math.max(m,Math.abs(v-128));
+    $('lvl').style.width=Math.min(100,m/128*140)+'%';meterRAF=requestAnimationFrame(loop)};loop();
+
+  t0=Date.now();$('dot').classList.add('on');
+  tick=setInterval(()=>$('time').textContent=fmt((Date.now()-t0)/1000).padStart(5,'0'),250);
+  $('bRec').disabled=true;$('bLoad').disabled=true;$('bStop').disabled=false;
+  setHint('Grabando audio del sistema…');
+};
+$('bStop').onclick=()=>stopRec();
+
+/** Detiene la grabación activa, si existe. */
+function stopRec(){ if(!rec||rec.state==='inactive')return; rec.stop(); }
+
+/** Libera los recursos de captura y procesa el audio grabado. */
+async function finish(){
+  clearInterval(tick);cancelAnimationFrame(meterRAF);$('lvl').style.width='0';
+  $('dot').classList.remove('on');
+  stream&&stream.getTracks().forEach(t=>t.stop());
+  aCtx&&aCtx.close();
+  $('bRec').disabled=false;$('bLoad').disabled=false;$('bStop').disabled=true;
+  if(!chunks.length){setHint('La grabación quedó vacía.',true);return}
+  setHint('Procesando grabación…');
+  try{
+    const blob=new Blob(chunks,{type:rec.mimeType});
+    const b=await decode(await blob.arrayBuffer());
+    baseName='grabacion_sistema';
+    setBuffer(b,true);
+    setHint('Grabación lista ('+fmt(b.duration)+'). Escúchala, edítala, ajusta el volumen y exporta.');
+  }catch(e){setHint('Error al procesar el audio: '+e.message,true)}
+}
+
+/** Decodifica datos de audio en un búfer estéreo a 48 kHz.
+ * @param {ArrayBuffer} ab - Datos de audio codificados.
+ * @returns {Promise<AudioBuffer>} Audio decodificado.
+ */
+function decode(ab){
+  const ctx=new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(2,SR,SR);
+  return ctx.decodeAudioData(ab);
+}
+
+/* ---------- CARGAR ARCHIVO ---------- */
+$('bLoad').onclick=()=>$('file').click();
+$('file').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''};
+addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drop')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drop')});
+addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drop');loadFile(e.dataTransfer.files[0])});
+
+/** Carga y decodifica un archivo de audio elegido o arrastrado.
+ * @param {File} f - Archivo que se va a abrir.
+ */
+async function loadFile(f){
+  if(!f)return;
+  if(isRecording()){setHint('Detén la grabación antes de cargar un archivo.',true);return}
+  if(buffer&&!confirm('Se reemplazará el audio actual. ¿Continuar?'))return;
+  setHint('Cargando «'+f.name+'»…');
+  try{
+    const b=await decode(await f.arrayBuffer());
+    stopPlayback();
+    baseName=(f.name.replace(/\.[^.]+$/,'')||'audio')+'_editado';
+    setBuffer(b,true);
+    setHint('«'+f.name+'» cargado ('+fmt(b.duration)+'). Ya puedes recortarlo y exportarlo.');
+  }catch(e){setHint('No se pudo leer «'+f.name+'» como audio: '+e.message,true)}
+}
+
+/* ---------- ESTADO DEL BUFFER ---------- */
+/** Establece el audio actual y sincroniza la interfaz del editor.
+ * @param {AudioBuffer} b - Audio que se utilizará como contenido actual.
+ * @param {boolean} reset - Reinicia el historial, la selección y la posición.
+ */
+function setBuffer(b,reset){
+  buffer=b;
+  if(reset){undoSt=[];redoSt=[];offset=0;selA=selB=null}
+  computePeaks();
+  $('player').style.display='';$('exp').style.display='';
+  if(reset)$('vol').value=100;
+  refreshAll();
+}
+/** Actualiza los controles y la visualización del audio. */
+function refreshAll(){
+  updateVol();updatePos();selChanged();updateUndoBtns();drawWave();
+}
+
+/* ---------- FORMA DE ONDA ---------- */
+/** Calcula los picos de amplitud para dibujar la forma de onda. */
+function computePeaks(){
+  const W=1200,ch=buffer.numberOfChannels,len=buffer.length,step=len/W;
+  peaks=new Float32Array(W);
+  const data=[...Array(ch)].map((_,i)=>buffer.getChannelData(i));
+  for(let x=0;x<W;x++){
+    let m=0;const a=Math.floor(x*step),b=Math.min(len,Math.max(a+1,Math.floor((x+1)*step)));
+    const inc=Math.max(1,Math.floor((b-a)/40));
+    for(let i=a;i<b;i+=inc)for(let c=0;c<ch;c++){const v=Math.abs(data[c][i]);if(v>m)m=v}
+    peaks[x]=m;
+  }
+  globalPeak=0;
+  for(let c=0;c<ch;c++){const d=data[c];for(let i=0;i<len;i+=5){const v=Math.abs(d[i]);if(v>globalPeak)globalPeak=v}}
+  if(!globalPeak)globalPeak=0.0001;
+}
+/** Obtiene la posición actual de reproducción en segundos.
+ * @returns {number} Posición actual, limitada a la duración del audio.
+ */
+function curPos(){
+  if(!buffer)return 0;
+  const c=playing?offset+pCtx.currentTime-startedAt:offset;
+  return Math.min(buffer.duration,Math.max(0,c));
+}
+/** Dibuja la forma de onda, la selección y el cabezal de reproducción. */
+function drawWave(){
+  if(!buffer||!peaks)return;
+  const cv=$('wave'),dpr=devicePixelRatio||1;
+  cv.width=Math.max(1,cv.clientWidth*dpr);cv.height=140*dpr;
+  const g=cv.getContext('2d'),W=cv.width,H=cv.height,gain=$('vol').value/100,dur=buffer.duration;
+  g.clearRect(0,0,W,H);
+  const prog=curPos()/dur;
+  const xa=selA!=null?selA/dur*W:-1, xb=selA!=null?selB/dur*W:-1;
+  for(let x=0;x<W;x++){
+    const p=peaks[Math.min(peaks.length-1,Math.floor(x/W*peaks.length))]*gain;
+    const h=Math.min(1,p)*H/2;
+    const inSel=selA!=null&&x>=xa&&x<=xb;
+    g.fillStyle=p>1?'#ff4d5e':(inSel?'#9dc0ff':(x/W<prog?'#4f8cff':'#5c6a88'));
+    g.fillRect(x,H/2-h,1,Math.max(1,h*2));
+  }
+  if(selA!=null){
+    g.fillStyle='rgba(79,140,255,.22)';g.fillRect(xa,0,xb-xa,H);
+    g.fillStyle='#4f8cff';g.fillRect(xa-1*dpr,0,2*dpr,H);g.fillRect(xb-1*dpr,0,2*dpr,H);
+  }
+  g.fillStyle='#fff';g.fillRect(prog*W,0,2*dpr,H);
+}
+addEventListener('resize',()=>buffer&&drawWave());
+
+/* ---------- SELECCIÓN CON EL RATÓN ---------- */
+const cv=$('wave');
+let drag=null;
+const xToT=cx=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(buffer.duration,(cx-r.left)/r.width*buffer.duration))};
+/** Indica si el puntero está cerca de uno de los bordes de selección.
+ * @param {number} cx - Coordenada horizontal del puntero en la ventana.
+ * @returns {'a'|'b'|null} Borde cercano o `null` si no hay ninguno.
+ */
+function nearEdge(cx){
+  if(selA==null)return null;
+  const r=cv.getBoundingClientRect(),px=cx-r.left;
+  const pa=selA/buffer.duration*r.width,pb=selB/buffer.duration*r.width;
+  if(Math.abs(px-pa)<=8)return 'a';
+  if(Math.abs(px-pb)<=8)return 'b';
+  return null;
+}
+cv.addEventListener('pointerdown',e=>{
+  if(!buffer)return;
+  cv.setPointerCapture(e.pointerId);
+  const mode=nearEdge(e.clientX)||'new';
+  drag={mode,x0:e.clientX,t0:xToT(e.clientX),moved:mode!=='new'};
+});
+cv.addEventListener('pointermove',e=>{
+  if(!buffer)return;
+  const t=xToT(e.clientX);
+  if(!drag){cv.style.cursor=nearEdge(e.clientX)?'ew-resize':'crosshair';return}
+  if(drag.mode==='new'){
+    if(!drag.moved&&Math.abs(e.clientX-drag.x0)<4)return;
+    drag.moved=true;selA=Math.min(drag.t0,t);selB=Math.max(drag.t0,t);
+  }else if(drag.mode==='a'){selA=Math.min(t,selB-0.01)}
+  else{selB=Math.max(t,selA+0.01)}
+  selChanged();drawWave();
+});
+cv.addEventListener('pointerup',()=>{
+  if(!drag)return;
+  if(!drag.moved){clearSel();seekTo(drag.t0)}
+  else if(selA!=null&&selB-selA<0.02)clearSel();
+  drag=null;
+});
+
+/** Refleja la selección actual en los controles y botones del editor. */
+function selChanged(){
+  const has=selA!=null&&buffer;
+  ['bTrim','bDel','bClear','bPlaySel'].forEach(id=>$(id).disabled=!has);
+  $('sa').disabled=$('sb').disabled=!has;
+  if(has){
+    if(document.activeElement!==$('sa'))$('sa').value=selA.toFixed(2);
+    if(document.activeElement!==$('sb'))$('sb').value=selB.toFixed(2);
+    $('selInfo').textContent='Selección: '+fmtD(selA)+' – '+fmtD(selB)+'  ('+(selB-selA).toFixed(1)+' s)';
+  }else{
+    $('sa').value=$('sb').value='';
+    $('selInfo').textContent='Sin selección';
+  }
+}
+/** Elimina la selección actual y redibuja la forma de onda. */
+function clearSel(){selA=selB=null;selChanged();drawWave()}
+$('bClear').onclick=clearSel;
+/** Aplica los tiempos de selección escritos en los campos numéricos. */
+function numSel(){
+  if(!buffer)return;
+  let a=parseFloat($('sa').value),b=parseFloat($('sb').value);
+  if(isNaN(a)||isNaN(b))return selChanged();
+  a=Math.max(0,Math.min(buffer.duration,a));b=Math.max(0,Math.min(buffer.duration,b));
+  if(b-a<0.01)return selChanged();
+  selA=a;selB=b;selChanged();drawWave();
+}
+$('sa').onchange=numSel;$('sb').onchange=numSel;
+
+/* ---------- EDICIÓN ---------- */
+/** Crea un búfer de audio con los canales, muestras y frecuencia indicados.
+ * @param {number} ch - Número de canales.
+ * @param {number} len - Número de muestras por canal.
+ * @param {number} sr - Frecuencia de muestreo en hercios.
+ * @returns {AudioBuffer} Búfer de audio vacío.
+ */
+const makeBuf=(ch,len,sr)=>new AudioBuffer({numberOfChannels:ch,length:len,sampleRate:sr});
+/** Copia el tramo indicado y descarta el resto del audio.
+ * @param {AudioBuffer} b - Búfer de origen.
+ * @param {number} fa - Muestra inicial, incluida.
+ * @param {number} fb - Muestra final, excluida.
+ * @returns {AudioBuffer} Búfer con el tramo conservado.
+ */
+function cutKeep(b,fa,fb){
+  const o=makeBuf(b.numberOfChannels,fb-fa,b.sampleRate);
+  for(let c=0;c<b.numberOfChannels;c++)o.getChannelData(c).set(b.getChannelData(c).subarray(fa,fb));
+  return o;
+}
+/** Elimina un tramo y aplica un fundido breve para suavizar la unión.
+ * @param {AudioBuffer} b - Búfer de origen.
+ * @param {number} fa - Muestra inicial, incluida.
+ * @param {number} fb - Muestra final, excluida.
+ * @returns {AudioBuffer} Búfer sin el tramo eliminado.
+ */
+function cutRemove(b,fa,fb){
+  const n=b.length-(fb-fa),o=makeBuf(b.numberOfChannels,n,b.sampleRate);
+  const F=Math.min(128,fa,n-fa);               // micro-fundido para evitar clics en la unión
+  for(let c=0;c<b.numberOfChannels;c++){
+    const d=b.getChannelData(c),out=o.getChannelData(c);
+    out.set(d.subarray(0,fa),0);out.set(d.subarray(fb),fa);
+    for(let i=0;i<F;i++){out[fa-F+i]*=1-(i+1)/F;out[fa+i]*=(i+1)/F}
+  }
+  return o;
+}
+/** Recorta el audio según la selección y guarda el estado para deshacer.
+ * @param {'trim'|'del'} kind - Conserva la selección o la elimina.
+ */
+function doEdit(kind){
+  if(!buffer||selA==null)return;
+  stopPlayback();
+  const sr=buffer.sampleRate,fa=Math.round(selA*sr),fb=Math.min(buffer.length,Math.round(selB*sr));
+  let nb,newOff;
+  if(kind==='trim'){nb=cutKeep(buffer,fa,fb);newOff=0}
+  else{
+    if(fb-fa>=buffer.length){$('clip').textContent='No se puede eliminar todo el audio.';$('clip').className='msg err';return}
+    nb=cutRemove(buffer,fa,fb);newOff=Math.min(selA,Math.max(0,nb.duration-0.01));
+  }
+  undoSt.push(buffer);if(undoSt.length>10)undoSt.shift();
+  redoSt=[];selA=selB=null;offset=newOff;
+  setBuffer(nb,false);
+}
+$('bTrim').onclick=()=>doEdit('trim');
+$('bDel').onclick=()=>doEdit('del');
+/** Restaura la edición anterior y la coloca en la pila de rehacer. */
+function undoOp(){
+  if(!undoSt.length)return;
+  stopPlayback();redoSt.push(buffer);buffer=undoSt.pop();selA=selB=null;
+  offset=Math.min(offset,buffer.duration);computePeaks();refreshAll();
+}
+/** Reaplica una edición deshecha y la guarda en la pila de deshacer. */
+function redoOp(){
+  if(!redoSt.length)return;
+  stopPlayback();undoSt.push(buffer);buffer=redoSt.pop();selA=selB=null;
+  offset=Math.min(offset,buffer.duration);computePeaks();refreshAll();
+}
+/** Habilita o deshabilita los controles de deshacer y rehacer. */
+function updateUndoBtns(){$('bUndo').disabled=!undoSt.length;$('bRedo').disabled=!redoSt.length}
+$('bUndo').onclick=undoOp;$('bRedo').onclick=redoOp;
+
+/* ---------- VOLUMEN ---------- */
+/** Actualiza la ganancia de reproducción y la vista de la forma de onda. */
+function updateVol(){
+  const v=$('vol').value/100;
+  $('volv').textContent=Math.round(v*100)+'%';
+  if(gainNode)gainNode.gain.value=v;
+  if(buffer){
+    drawWave();
+    const sat=globalPeak*v>1;
+    $('clip').textContent=sat?'⚠ Con este volumen el audio se satura (zonas en rojo). Se limitará al exportar.':'';
+    $('clip').className='msg';
+  }
+}
+$('vol').oninput=updateVol;
+$('bNorm').onclick=()=>{if(!buffer)return;$('vol').value=Math.min(300,Math.floor(0.97/globalPeak*100));updateVol()};
+
+/* ---------- REPRODUCIR ---------- */
+/** Inicia la reproducción desde la posición actual, opcionalmente hasta un límite.
+ * @param {number} [end] - Posición final en segundos para reproducir una selección.
+ */
+function startPlayback(end){
+  if(!buffer)return;
+  pCtx=pCtx||new AudioContext();
+  pCtx.resume();
+  playingSel=end!=null;
+  playEnd=playingSel?end:buffer.duration;
+  if(offset>=playEnd-0.01)offset=playingSel&&selA!=null?selA:0;
+  gainNode=pCtx.createGain();gainNode.gain.value=$('vol').value/100;
+  gainNode.connect(pCtx.destination);
+  const my=pCtx.createBufferSource();my.buffer=buffer;my.connect(gainNode);src=my;
+  my.onended=()=>{
+    if(src!==my||!playing)return;
+    playing=false;offset=playingSel&&selA!=null?selA:0;
+    $('bPlay').textContent='▶ Reproducir';updatePos();drawWave();
+  };
+  startedAt=pCtx.currentTime;my.start(0,offset,Math.max(0.01,playEnd-offset));
+  playing=true;$('bPlay').textContent='⏸ Pausa';
+  const loop=()=>{if(!playing)return;updatePos();drawWave();playRAF=requestAnimationFrame(loop)};loop();
+}
+/** Detiene la reproducción y conserva la posición alcanzada. */
+function stopPlayback(){
+  if(playing){
+    offset=Math.min(buffer?buffer.duration:0,offset+pCtx.currentTime-startedAt);
+    playing=false;try{src.onended=null;src.stop()}catch{}
+  }
+  cancelAnimationFrame(playRAF);$('bPlay').textContent='▶ Reproducir';
+}
+/** Desplaza la reproducción a una posición concreta del audio.
+ * @param {number} t - Posición de destino en segundos.
+ */
+function seekTo(t){
+  if(!buffer)return;
+  const was=playing,sel=playingSel,end=playEnd;
+  stopPlayback();offset=Math.max(0,Math.min(buffer.duration-0.01,t));
+  updatePos();drawWave();
+  if(was)startPlayback(sel&&t<end?end:undefined);
+}
+$('bPlay').onclick=()=>{if(playing){stopPlayback();updatePos();drawWave()}else startPlayback()};
+$('bPlaySel').onclick=()=>{if(selA==null)return;stopPlayback();offset=selA;startPlayback(selB)};
+$('seek').oninput=e=>seekTo(e.target.value/1000*buffer.duration);
+/** Actualiza la posición mostrada y el control de búsqueda. */
+function updatePos(){
+  if(!buffer)return;
+  const cur=curPos();
+  $('pos').textContent=fmt(cur)+' / '+fmt(buffer.duration);
+  $('seek').value=cur/buffer.duration*1000;
+}
+
+/* ---------- ATAJOS ---------- */
+addEventListener('keydown',e=>{
+  if(!buffer)return;
+  const tag=e.target.tagName;
+  if(tag==='INPUT'&&e.target.type!=='range')return;
+  const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
+  if(mod&&k==='z'){e.preventDefault();e.shiftKey?redoOp():undoOp();return}
+  if(mod&&k==='y'){e.preventDefault();redoOp();return}
+  if((e.key==='Delete'||e.key==='Backspace')&&selA!=null){e.preventDefault();doEdit('del');return}
+  if(e.code==='Space'&&tag!=='BUTTON'){e.preventDefault();$('bPlay').click()}
+});
+
+/* ---------- RENDER CON VOLUMEN APLICADO ---------- */
+/** Renderiza el audio aplicando el volumen y limitando picos si hace falta.
+ * @returns {Promise<AudioBuffer>} Audio procesado listo para exportar.
+ */
+async function renderWithGain(){
+  const gain=$('vol').value/100;
+  const len=Math.max(1,Math.ceil(buffer.duration*SR));
+  const ctx=new OfflineAudioContext(2,len,SR);
+  const s=ctx.createBufferSource();s.buffer=buffer;
+  const g=ctx.createGain();g.gain.value=gain;
+  const comp=ctx.createDynamicsCompressor();
+  comp.threshold.value=-1;comp.knee.value=0;comp.ratio.value=20;comp.attack.value=0.001;comp.release.value=0.05;
+  s.connect(g);
+  if(gain>1){g.connect(comp);comp.connect(ctx.destination)}else g.connect(ctx.destination);
+  s.start();
+  return ctx.startRendering();
+}
+
+/* ---------- EXPORTAR MP3 ---------- */
+/** Carga lamejs cuando aún no está disponible en la página.
+ * @returns {Promise<void>} Se resuelve cuando el codificador está disponible.
+ */
+function loadLame(){
+  if(window.lamejs)return Promise.resolve();
+  return new Promise((res,rej)=>{
+    const sc=document.createElement('script');
+    sc.src='https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js';
+    sc.onload=()=>window.lamejs?res():rej(new Error('lamejs no disponible'));
+    sc.onerror=()=>rej(new Error('no se pudo cargar el codificador MP3; se necesita conexión a internet la primera vez'));
+    document.head.appendChild(sc);
+  });
+}
+$('bMp3').onclick=async()=>{
+  if(!buffer)return;
+  stopPlayback();
+  const prog=$('prog');prog.style.display='';prog.value=0;
+  $('bMp3').disabled=$('bWav').disabled=true;
+  try{
+    $('expMsg').textContent='Preparando codificador MP3…';
+    await loadLame();
+    const out=await renderWithGain();
+    $('expMsg').textContent='Codificando MP3…';
+    const blob=await encodeMp3(out);
+    download(blob,baseName+'.mp3');
+    $('expMsg').textContent='✔ MP3 exportado.';
+  }catch(e){
+    $('expMsg').textContent='No se pudo exportar a MP3 ('+e.message+'). Puedes descargar el WAV.';
+  }
+  prog.style.display='none';$('bMp3').disabled=$('bWav').disabled=false;
+};
+$('bWav').onclick=async()=>{
+  if(!buffer)return;
+  const out=await renderWithGain();
+  download(wavBlob(out),baseName+'.wav');
+};
+
+/** Genera una descarga local en el navegador.
+ * @param {Blob} blob - Contenido que se descargará.
+ * @param {string} name - Nombre sugerido para el archivo.
+ */
+function download(blob,name){
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+
+/** Codifica el búfer estéreo en MP3 y actualiza el progreso de exportación.
+ * @param {AudioBuffer} ab - Audio que se convertirá.
+ * @returns {Promise<Blob>} Archivo MP3 codificado.
+ */
+async function encodeMp3(ab){
+  const toI16=f=>{const o=new Int16Array(f.length);for(let i=0;i<f.length;i++){const x=Math.max(-1,Math.min(1,f[i]));o[i]=x<0?x*0x8000:x*0x7fff}return o};
+  const L=toI16(ab.getChannelData(0)),R=toI16(ab.getChannelData(1)),total=L.length;
+  const enc=new lamejs.Mp3Encoder(2,SR,192);
+  const parts=[],BLK=1152*10;
+  for(let i=0;i<total;i+=BLK){
+    const buf=enc.encodeBuffer(L.subarray(i,i+BLK),R.subarray(i,i+BLK));
+    if(buf.length)parts.push(new Uint8Array(buf));
+    if((i/BLK)%40===0){$('prog').value=i/total*0.98;await new Promise(r=>setTimeout(r))}
+  }
+  const end=enc.flush();if(end.length)parts.push(new Uint8Array(end));
+  $('prog').value=1;
+  return new Blob(parts,{type:'audio/mpeg'});
+}
+
+/** Convierte un búfer estéreo en un archivo WAV PCM de 16 bits.
+ * @param {AudioBuffer} ab - Audio que se convertirá.
+ * @returns {Blob} Archivo WAV listo para descargar.
+ */
+function wavBlob(ab){
+  const ch=2,len=ab.length,buf=new ArrayBuffer(44+len*ch*2),v=new DataView(buf);
+  const w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  w(0,'RIFF');v.setUint32(4,36+len*ch*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);
+  v.setUint16(22,ch,true);v.setUint32(24,SR,true);v.setUint32(28,SR*ch*2,true);v.setUint16(32,ch*2,true);v.setUint16(34,16,true);
+  w(36,'data');v.setUint32(40,len*ch*2,true);
+  const L=ab.getChannelData(0),R=ab.getChannelData(1);let o=44;
+  for(let i=0;i<len;i++)for(const d of [L,R]){const x=Math.max(-1,Math.min(1,d[i]));v.setInt16(o,x<0?x*0x8000:x*0x7fff,true);o+=2}
+  return new Blob([buf],{type:'audio/wav'});
+}
+</script>
+</body>
+</html>
